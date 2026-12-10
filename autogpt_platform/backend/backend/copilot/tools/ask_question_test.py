@@ -4,7 +4,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from backend.copilot.model import ChatSession, clear_pending_question
+from backend.copilot.model import (
+    ONBOARDING_INTERVIEW_KIND,
+    ChatSession,
+    clear_pending_question,
+)
 from backend.copilot.tools.ask_question import (
     MAX_OPTION_LENGTH,
     MAX_OPTIONS,
@@ -43,6 +47,48 @@ async def test_single_question(tool: AskQuestionTool, session: ChatSession):
     assert result.questions[0].keyword == "channel"
 
 
+TWO_LINES = "Which channel?\nPick the one you check daily."
+
+
+@pytest.mark.asyncio
+async def test_an_interview_s_question_is_asked_on_one_line(
+    tool: AskQuestionTool, session: ChatSession
+):
+    """The card's answer quotes a question by its first line; in an interview
+    the rest would be read as the person's own words."""
+    session.metadata.kind = ONBOARDING_INTERVIEW_KIND
+
+    with patch("backend.copilot.tools.ask_question.chat_db", MagicMock()) as db:
+        db.return_value.set_session_pending_question = AsyncMock()
+        result = await tool._execute(
+            user_id=None,
+            session=session,
+            questions=[{"question": TWO_LINES, "keyword": "channel"}],
+        )
+
+    assert isinstance(result, ClarificationNeededResponse)
+    assert result.questions[0].question == (
+        "Which channel? Pick the one you check daily."
+    )
+    assert "\n" not in result.message
+
+
+@pytest.mark.asyncio
+async def test_an_ordinary_chat_s_question_keeps_its_lines(
+    tool: AskQuestionTool, session: ChatSession
+):
+    with patch("backend.copilot.tools.ask_question.chat_db", MagicMock()) as db:
+        db.return_value.set_session_pending_question = AsyncMock()
+        result = await tool._execute(
+            user_id=None,
+            session=session,
+            questions=[{"question": TWO_LINES, "keyword": "channel"}],
+        )
+
+    assert isinstance(result, ClarificationNeededResponse)
+    assert result.questions[0].question == TWO_LINES
+
+
 @pytest.mark.asyncio
 async def test_single_question_with_options(
     tool: AskQuestionTool, session: ChatSession
@@ -63,6 +109,103 @@ async def test_single_question_with_options(
     q = result.questions[0]
     assert q.example == "Email, Slack, Google Docs"
     assert q.options == ["Email", "Slack", "Google Docs"]
+
+
+@pytest.mark.asyncio
+async def test_allow_multiple_marks_the_question_multi_select(
+    tool: AskQuestionTool, session: ChatSession
+):
+    result = await tool._execute(
+        user_id=None,
+        session=session,
+        questions=[
+            {
+                "question": "What areas should they own?",
+                "options": ["Research", "Outreach", "Reporting"],
+                "allow_multiple": True,
+                "keyword": "areas",
+            }
+        ],
+    )
+
+    assert isinstance(result, ClarificationNeededResponse)
+    assert result.questions[0].allow_multiple is True
+
+
+@pytest.mark.asyncio
+async def test_questions_are_single_select_by_default(
+    tool: AskQuestionTool, session: ChatSession
+):
+    result = await tool._execute(
+        user_id=None,
+        session=session,
+        questions=[
+            {
+                "question": "Which channel?",
+                "options": ["Email", "Slack"],
+                "keyword": "channel",
+            }
+        ],
+    )
+
+    assert isinstance(result, ClarificationNeededResponse)
+    assert result.questions[0].allow_multiple is False
+
+
+@pytest.mark.asyncio
+async def test_allow_multiple_accepts_the_string_a_model_may_send(
+    tool: AskQuestionTool, session: ChatSession
+):
+    result = await tool._execute(
+        user_id=None,
+        session=session,
+        questions=[
+            {
+                "question": "Which areas?",
+                "options": ["Research", "Outreach"],
+                "allow_multiple": " TRUE ",
+                "keyword": "areas",
+            },
+            {
+                "question": "Which channel?",
+                "options": ["Email", "Slack"],
+                "allow_multiple": "no",
+                "keyword": "channel",
+            },
+        ],
+    )
+
+    assert isinstance(result, ClarificationNeededResponse)
+    assert [q.allow_multiple for q in result.questions] == [True, False]
+
+
+@pytest.mark.asyncio
+async def test_allow_multiple_is_dropped_without_options(
+    tool: AskQuestionTool, session: ChatSession
+):
+    result = await tool._execute(
+        user_id=None,
+        session=session,
+        questions=[
+            {
+                "question": "Anything else?",
+                "allow_multiple": True,
+                "keyword": "notes",
+            }
+        ],
+    )
+
+    assert isinstance(result, ClarificationNeededResponse)
+    assert result.questions[0].allow_multiple is False
+
+
+@pytest.mark.asyncio
+async def test_allow_multiple_is_advertised_in_the_tool_schema(
+    tool: AskQuestionTool,
+):
+    item = tool.parameters["properties"]["questions"]["items"]
+    assert item["properties"]["allow_multiple"]["type"] == "boolean"
+    assert "allow_multiple" not in item["required"]
 
 
 @pytest.mark.asyncio

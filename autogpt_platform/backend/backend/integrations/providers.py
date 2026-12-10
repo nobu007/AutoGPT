@@ -2,7 +2,6 @@ from enum import Enum
 from typing import Any
 
 
-# --8<-- [start:ProviderName]
 class ProviderName(str, Enum):
     """
     Provider names for integrations.
@@ -26,6 +25,7 @@ class ProviderName(str, Enum):
     GOOGLE = "google"
     GOOGLE_MAPS = "google_maps"
     GROQ = "groq"
+    HEYGEN = "heygen"
     HTTP = "http"
     HUBSPOT = "hubspot"
     ENRICHLAYER = "enrichlayer"
@@ -35,6 +35,8 @@ class ProviderName(str, Enum):
     MCP = "mcp"
     MEDIUM = "medium"
     MEM0 = "mem0"
+    MICROSOFT = "microsoft"
+    MICROSOFT_365_COPILOT = "microsoft_365_copilot"
     NOTION = "notion"
     NVIDIA = "nvidia"
     OLLAMA = "ollama"
@@ -45,6 +47,7 @@ class ProviderName(str, Enum):
     REDDIT = "reddit"
     REPLICATE = "replicate"
     REVID = "revid"
+    RMFG = "rmfg"
     SCREENSHOTONE = "screenshotone"
     SLACK = "slack"
     SLANT3D = "slant3d"
@@ -55,6 +58,7 @@ class ProviderName(str, Enum):
     TELEGRAM = "telegram"
     TWITTER = "twitter"
     TODOIST = "todoist"
+    TYPESAFE = "typesafe"
     UNREAL_SPEECH = "unreal_speech"
     V0 = "v0"
     WEBSHARE_PROXY = "webshare_proxy"
@@ -111,8 +115,6 @@ class ProviderName(str, Enum):
             cls,
             core_schema.str_schema(),
         )
-
-    # --8<-- [end:ProviderName]
 
 
 def provider_key(provider: "ProviderName | str") -> str:

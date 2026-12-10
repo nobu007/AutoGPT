@@ -128,6 +128,64 @@ CATEGORY_FILE_MAP = {
     "PRODUCTIVITY": "productivity",
 }
 
+# Doc file or folder -> (service name, slug) of the service's agpt.co/integrations
+# page. A file key wins over its folder's key; None means the file gets no link.
+INTEGRATION_PAGES: dict[str, tuple[str, str] | None] = {
+    "agent_mail/": ("AgentMail", "agentmail"),
+    "airtable/": ("Airtable", "airtable"),
+    "allquiet/": ("All Quiet", "allquiet"),
+    "anysearch/": ("AnySearch", "anysearch"),
+    "apollo/": ("Apollo.io", "apollo"),
+    "ayrshare/post_to_instagram.md": ("Instagram", "instagram"),
+    "ayrshare/post_to_linkedin.md": ("LinkedIn", "linkedin"),
+    "ayrshare/post_to_tiktok.md": ("TikTok", "tiktok"),
+    "ayrshare/post_to_x.md": ("X (Twitter)", "x"),
+    "ayrshare/post_to_youtube.md": ("YouTube", "youtube"),
+    "baas/": ("Meeting BaaS", "meeting-baas"),
+    "bannerbear/": ("Bannerbear", "bannerbear"),
+    "compass/": ("Compass", "compass"),
+    "conductor/": ("Conductor", "conductor"),
+    "dataforb2b/": ("DataForB2B", "dataforb2b"),
+    "dataforseo/": ("DataForSEO", "dataforseo"),
+    "discord/": ("Discord", "discord"),
+    "enrichlayer/": ("Enrich Layer", "enrich-layer"),
+    "exa/": ("Exa", "exa"),
+    "fal/": ("fal", "fal"),
+    "firecrawl/": ("Firecrawl", "firecrawl"),
+    "generic_webhook/": ("Webhooks", "webhooks"),
+    "github/": ("GitHub", "github"),
+    "github/checks.md": None,
+    "google/calendar.md": ("Google Calendar", "google-calendar"),
+    "google/docs.md": ("Google Docs", "google-docs"),
+    "google/gmail.md": ("Gmail", "gmail"),
+    "google/sheets.md": ("Google Sheets", "google-sheets"),
+    "hacker_news/": ("Hacker News", "hacker-news"),
+    "hubspot/": ("HubSpot", "hubspot"),
+    "jina/": ("Jina AI", "jina"),
+    "linear/": ("Linear", "linear"),
+    "mcp/": ("MCP servers", "mcp"),
+    "notion/": ("Notion", "notion"),
+    "nvidia/": ("NVIDIA", "nvidia"),
+    "parallel/": ("Parallel", "parallel"),
+    "replicate/": ("Replicate", "replicate"),
+    "rmfg/": ("RMFG", "rmfg"),
+    "slack/": ("Slack", "slack"),
+    "slant3d/": ("Slant 3D", "slant3d"),
+    "smartlead/": ("Smartlead", "smartlead"),
+    "stagehand/": ("Stagehand", "stagehand"),
+    "stripe/": ("Stripe", "stripe"),
+    "stripe_link/": ("Link by Stripe", "stripe-link"),
+    "tavily/": ("Tavily", "tavily"),
+    "telegram/": ("Telegram", "telegram"),
+    "todoist/": ("Todoist", "todoist"),
+    "treg/": ("Treg", "treg"),
+    "twitter/": ("X (Twitter)", "x"),
+    "typesafe/": ("TypeSafe", "typesafe"),
+    "video/narration.md": ("ElevenLabs", "elevenlabs"),
+    "wolfram/": ("Wolfram|Alpha", "wolfram-alpha"),
+    "zerobounce/": ("ZeroBounce", "zerobounce"),
+}
+
 
 def class_name_to_display_name(class_name: str) -> str:
     """Convert BlockClassName to 'Block Class Name'."""
@@ -245,6 +303,8 @@ def file_path_to_title(file_path: str) -> str:
         "Mpp": "MPP",  # Machine Payments Protocol
         "Hubspot": "HubSpot",
         "Allquiet": "All Quiet",
+        "Anysearch": "AnySearch",
+        "Heygen": "HeyGen",
         "Linkedin": "LinkedIn",
         "Tiktok": "TikTok",
         "Youtube": "YouTube",
@@ -383,6 +443,24 @@ def extract_manual_content(existing_content: str) -> dict[str, str]:
         manual_sections[section_name] = content.strip()
 
     return manual_sections
+
+
+def split_frontmatter(existing_content: str) -> tuple[str, str]:
+    """Split off the page's YAML frontmatter (its GitBook description), kept as written."""
+    match = re.match(r"---\n.*?\n---\n", existing_content, re.DOTALL)
+    if not match:
+        return "", existing_content
+    return match.group(0) + "\n", existing_content[match.end() :].lstrip("\n")
+
+
+def integration_link(file_path: str) -> str | None:
+    """Link to the agpt.co integration page of the service a doc file covers."""
+    folder = file_path.rpartition("/")[0] + "/"
+    page = INTEGRATION_PAGES.get(file_path, INTEGRATION_PAGES.get(folder))
+    if page is None:
+        return None
+    name, slug = page
+    return f"[{name} on AutoGPT](https://agpt.co/integrations/{slug}/)"
 
 
 def generate_block_markdown(
@@ -733,7 +811,8 @@ def write_block_docs(
         # Load existing content for manual section preservation
         existing_content = ""
         if full_path.exists():
-            existing_content = full_path.read_text()
+            existing_content = full_path.read_text(encoding="utf-8")
+        frontmatter, existing_content = split_frontmatter(existing_content)
 
         # Always generate title from file path (with fixes applied)
         file_title = file_path_to_title(file_path)
@@ -754,6 +833,9 @@ def write_block_docs(
         file_header += "<!-- MANUAL: file_description -->\n"
         file_header += f"{file_description}\n"
         file_header += "<!-- END MANUAL -->\n"
+        link = integration_link(file_path)
+        if link:
+            file_header += f"\n{link}\n"
 
         # Generate content for each block
         content_parts = []
@@ -778,13 +860,13 @@ def write_block_docs(
             content_parts.append("<!-- END MANUAL -->")
             content_parts.append("")
 
-        full_content = file_header + "\n" + "\n".join(content_parts)
+        full_content = frontmatter + file_header + "\n" + "\n".join(content_parts)
         generated_files[str(file_path)] = full_content
 
         if verbose:
             print(f"  Writing {file_path} ({len(file_blocks)} blocks)")
 
-        full_path.write_text(full_content)
+        full_path.write_text(full_content, encoding="utf-8")
 
     # Generate overview file at the parent directory (docs/integrations/)
     # with links prefixed to point into block-integrations/
@@ -795,7 +877,7 @@ def write_block_docs(
     overview_content = generate_overview_table(blocks, block_dir_prefix)
     overview_path = root_dir / "README.md"
     generated_files["README.md"] = overview_content
-    overview_path.write_text(overview_content)
+    overview_path.write_text(overview_content, encoding="utf-8")
 
     if verbose:
         print("  Writing README.md (overview) to parent directory")
@@ -804,7 +886,7 @@ def write_block_docs(
     summary_content = generate_summary_md(blocks, root_dir, block_dir_prefix)
     summary_path = root_dir / "SUMMARY.md"
     generated_files["SUMMARY.md"] = summary_content
-    summary_path.write_text(summary_content)
+    summary_path.write_text(summary_content, encoding="utf-8")
 
     if verbose:
         print("  Writing SUMMARY.md (navigation) to parent directory")
@@ -840,7 +922,8 @@ def check_docs_in_sync(
             all_match = False
             continue
 
-        existing_content = full_path.read_text()
+        existing_content = full_path.read_text(encoding="utf-8")
+        _, existing_content = split_frontmatter(existing_content)
 
         # Always generate title from file path (with fixes applied)
         file_title = file_path_to_title(file_path)
@@ -861,6 +944,9 @@ def check_docs_in_sync(
         file_header += "<!-- MANUAL: file_description -->\n"
         file_header += f"{file_description}\n"
         file_header += "<!-- END MANUAL -->\n"
+        link = integration_link(file_path)
+        if link:
+            file_header += f"\n{link}\n"
 
         # Extract manual content from existing file
         manual_sections_by_block = {
@@ -916,7 +1002,7 @@ def check_docs_in_sync(
 
     overview_path = root_dir / "README.md"
     if overview_path.exists():
-        existing_overview = overview_path.read_text()
+        existing_overview = overview_path.read_text(encoding="utf-8")
         expected_overview = generate_overview_table(blocks, block_dir_prefix)
         if existing_overview.strip() != expected_overview.strip():
             print("OUT OF SYNC: README.md (overview)")
@@ -931,7 +1017,7 @@ def check_docs_in_sync(
     # Check SUMMARY.md at the parent directory
     summary_path = root_dir / "SUMMARY.md"
     if summary_path.exists():
-        existing_summary = summary_path.read_text()
+        existing_summary = summary_path.read_text(encoding="utf-8")
         expected_summary = generate_summary_md(blocks, root_dir, block_dir_prefix)
         if existing_summary.strip() != expected_summary.strip():
             print("OUT OF SYNC: SUMMARY.md (navigation)")
@@ -949,7 +1035,7 @@ def check_docs_in_sync(
     for file_path in file_mapping.keys():
         full_path = output_dir / file_path
         if full_path.exists():
-            content = full_path.read_text()
+            content = full_path.read_text(encoding="utf-8")
             unfilled_count = sum(1 for p in PLACEHOLDER_TEXTS if p in content)
             if unfilled_count > 0:
                 files_with_unfilled.append((file_path, unfilled_count))
@@ -1096,7 +1182,9 @@ def collect_orphaned_manual_sections(
         if not full_path.exists():
             continue
         file_orphans = find_orphaned_manual_sections(
-            full_path.read_text(), [b.name for b in file_blocks], rename_map
+            full_path.read_text(encoding="utf-8"),
+            [b.name for b in file_blocks],
+            rename_map,
         )
         if file_orphans:
             orphans[str(file_path)] = file_orphans

@@ -3,13 +3,14 @@ import {
   useGetV2ListStoreAgents,
   useGetV2ListStoreCreators,
 } from "@/app/api/__generated__/endpoints/store/store";
-import { okData } from "@/app/api/helpers";
 import { CreatorsResponse } from "@/app/api/__generated__/models/creatorsResponse";
 import { GetV2ListStoreAgentsParams } from "@/app/api/__generated__/models/getV2ListStoreAgentsParams";
 import { GetV2ListStoreCreatorsParams } from "@/app/api/__generated__/models/getV2ListStoreCreatorsParams";
 import { StoreAgentsResponse } from "@/app/api/__generated__/models/storeAgentsResponse";
-import { Flag, useFlagStatus } from "@/services/feature-flags/use-get-flag";
-import { useState, useMemo } from "react";
+import { okData } from "@/app/api/helpers";
+import { useAuth } from "@/lib/auth/hooks/useAuth";
+import { useMemo, useState } from "react";
+import { useExpertsSection } from "../../../components/ExpertsSection/useExpertsSection";
 
 type MarketplaceSearchSort = GetV2ListStoreAgentsParams["sorted_by"];
 type CreatorSortBy = GetV2ListStoreCreatorsParams["sorted_by"];
@@ -26,7 +27,11 @@ export const useMainSearchResultPage = ({
   const [showAgents, setShowAgents] = useState(true);
   const [showCreators, setShowCreators] = useState(true);
   const [showSkills, setShowSkills] = useState(true);
-  const skillsHub = useFlagStatus(Flag.SKILLS_HUB);
+  const [showExperts, setShowExperts] = useState(true);
+
+  const { isUserLoading } = useAuth();
+
+  const isExpertsVisible = !isUserLoading;
   const [clientSortBy, setClientSortBy] = useState<string>(
     sort ?? "updated_at",
   );
@@ -82,11 +87,19 @@ export const useMainSearchResultPage = ({
       { search_query: searchTerm },
       {
         query: {
-          enabled: skillsHub.ready && skillsHub.enabled,
           select: (response) => okData(response)?.skills ?? [],
         },
       },
     );
+
+  const {
+    templates: experts,
+    hiredTemplateIds,
+    isLoading: isExpertsLoading,
+  } = useExpertsSection({
+    searchQuery: searchTerm,
+    enabled: isExpertsVisible,
+  });
 
   // This is the strategy, we are using for sorting the agents and creators.
   // currently we are doing it client side but maybe we will shift it to the server side.
@@ -124,12 +137,14 @@ export const useMainSearchResultPage = ({
   const agentsCount = agents?.length ?? 0;
   const creatorsCount = creators?.length ?? 0;
   const skillsCount = skills.length;
-  const totalCount = agentsCount + creatorsCount + skillsCount;
+  const expertsCount = isExpertsVisible ? experts.length : 0;
+  const totalCount = agentsCount + creatorsCount + skillsCount + expertsCount;
 
   const handleFilterChange = (value: string) => {
     setShowAgents(value === "all" || value === "agents");
     setShowCreators(value === "all" || value === "creators");
     setShowSkills(value === "all" || value === "skills");
+    setShowExperts(value === "all" || value === "experts");
   };
 
   const handleSortChange = (sortValue: string) => {
@@ -140,19 +155,27 @@ export const useMainSearchResultPage = ({
     agents,
     creators,
     skills,
+    experts,
+    hiredTemplateIds,
     handleFilterChange,
     handleSortChange,
     agentsCount,
     creatorsCount,
     skillsCount,
+    expertsCount,
     totalCount,
     showAgents,
     showCreators,
     showSkills,
-    isSkillsHubEnabled: skillsHub.ready && skillsHub.enabled,
+    showExperts,
+    isExpertsVisible,
     isAgentsLoading,
     isCreatorsLoading,
     isSkillsLoading,
+    // `isUserLoading` counts as pending: until auth answers, isExpertsVisible
+    // is false, so without it the gate reports "not loading" and the empty
+    // state can still paint before we know whether experts belong here.
+    isExpertsLoading: isUserLoading || (isExpertsVisible && isExpertsLoading),
     isAgentsError,
     isCreatorsError,
   };

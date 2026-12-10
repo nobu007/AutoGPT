@@ -1,7 +1,11 @@
+from pathlib import Path
 from unittest.mock import ANY, AsyncMock, Mock, patch
 
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 
+from backend.blocks.slant3d import base as slant3d_base
 from backend.blocks.slant3d._api import TEST_CREDENTIALS, TEST_CREDENTIALS_INPUT
 from backend.blocks.slant3d.filament import Slant3DFilamentBlock
 from backend.blocks.slant3d.order import (
@@ -9,6 +13,8 @@ from backend.blocks.slant3d.order import (
     Slant3DEstimateOrderBlock,
 )
 from backend.data.execution import ExecutionContext
+from backend.util import file as file_module
+from backend.util.request import Requests
 
 CUSTOMER = {
     "name": "John Doe",
@@ -33,6 +39,15 @@ DRAFT = {
 
 
 TEST_EXECUTION_CONTEXT = ExecutionContext(user_id="user-1", graph_exec_id="run-1")
+
+
+def _stage_exec_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Stage model.stl where store_media_file leaves it for this execution."""
+    monkeypatch.setattr(file_module, "TEMP_DIR", tmp_path)
+    source = tmp_path / "exec_file" / "run-1" / "model.stl"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"STL bytes")
+    return source
 
 
 async def test_v2_auth_and_response_envelope():
@@ -126,7 +141,7 @@ async def test_create_drafts_then_processes_order():
         ("POST", "orders"),
         ("POST", "orders/SLANT_123"),
     ]
-    assert block.is_sensitive_action
+    assert block.is_irreversible_action
 
 
 @pytest.mark.parametrize(
@@ -179,13 +194,15 @@ async def test_platform_selection_is_unambiguous(platforms, expected):
                 await block._resolve_platform_id("", "key")
 
 
-async def test_upload_confirms_exact_placeholder_without_forwarding_api_key(tmp_path):
-    source = tmp_path / "model.stl"
-    source.write_bytes(b"STL bytes")
+async def test_upload_confirms_exact_placeholder_without_forwarding_api_key(
+    tmp_path, monkeypatch
+):
+    source = _stage_exec_file(tmp_path, monkeypatch)
     uploaded = []
 
     async def put(url, **kwargs):
         uploaded.append(kwargs["data"].read())
+        return Mock(ok=True, status=200)
 
     block = Slant3DFilamentBlock()
     placeholder = {
@@ -230,6 +247,7 @@ async def test_upload_confirms_exact_placeholder_without_forwarding_api_key(tmp_
         "https://upload.example.com/object",
         data=ANY,
         headers={"Content-Type": "application/octet-stream"},
+        allow_redirects=False,
     )
     assert uploaded == [b"STL bytes"]
     assert api.await_args_list[0].kwargs["json"] == {
@@ -240,9 +258,8 @@ async def test_upload_confirms_exact_placeholder_without_forwarding_api_key(tmp_
     assert api.await_args_list[1].kwargs["json"]["filePlaceholder"] is placeholder
 
 
-async def test_failed_upload_is_not_confirmed(tmp_path):
-    source = tmp_path / "model.stl"
-    source.write_bytes(b"STL bytes")
+async def test_failed_upload_is_not_confirmed(tmp_path, monkeypatch):
+    source = _stage_exec_file(tmp_path, monkeypatch)
     block = Slant3DFilamentBlock()
     with patch.object(
         block,
@@ -269,3 +286,62 @@ async def test_failed_upload_is_not_confirmed(tmp_path):
             )
     media.assert_awaited_once()
     api.assert_awaited_once()
+
+
+class _LocalRequests(Requests):
+    """The real client, as the upload builds it, let through to a local
+    server."""
+
+    def __init__(self, **kwargs):
+        super().__init__(trusted_origins=["127.0.0.1"], **kwargs)
+
+
+@pytest.mark.parametrize("status", [307, 403])
+async def test_an_upload_storage_did_not_keep_is_not_confirmed(
+    status: int, tmp_path, monkeypatch
+):
+    """The upload follows no redirect, so a 307 comes back as the response,
+    as a 403 does. Neither stored the file: the block fails, naming the status
+    but not the presigned URL, which carries a signature, and never confirms
+    the upload."""
+    source = _stage_exec_file(tmp_path, monkeypatch)
+    received: list[bytes] = []
+
+    async def storage(request: web.Request) -> web.Response:
+        received.append(await request.read())
+        headers = {"Location": "/elsewhere"} if status == 307 else {}
+        return web.Response(status=status, headers=headers)
+
+    app = web.Application()
+    app.router.add_put("/object", storage)
+    async with TestServer(app, host="127.0.0.1") as server:
+        presigned = server.make_url("/object").with_query(
+            {"X-Amz-Signature": "the-signature"}
+        )
+        api = AsyncMock(
+            return_value={
+                "data": {"presignedUrl": str(presigned), "filePlaceholder": {}}
+            }
+        )
+        block = Slant3DFilamentBlock()
+        monkeypatch.setattr(slant3d_base, "Requests", _LocalRequests)
+        with patch.object(block, "_make_request", api), patch(
+            "backend.blocks.slant3d.base.store_media_file",
+            AsyncMock(return_value=str(source)),
+        ):
+            with pytest.raises(RuntimeError, match=f"HTTP {status}") as raised:
+                await block._upload_file(
+                    "https://example.com/model.stl",
+                    "platform-1",
+                    "key",
+                    execution_context=TEST_EXECUTION_CONTEXT,
+                )
+
+    assert received == [b"STL bytes"]
+    assert "the-signature" not in str(raised.value)
+    api.assert_awaited_once_with(
+        "POST",
+        "files/direct-upload",
+        "key",
+        json={"name": "model.stl", "platformId": "platform-1"},
+    )
